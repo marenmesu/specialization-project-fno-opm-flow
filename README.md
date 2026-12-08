@@ -20,7 +20,7 @@ The project trains a Fourier Neural Operator (FNO) as a surrogate for the reserv
   - `learning_curve_fno.py`: test error for 50, 100, 200, 400 and 800 training runs.
   - `results/`: figures of the ensemble and the learning curve, and the ridge results (`ridge_metrics.json`).
 
-Each script has usage instructions in the header. Run the scripts from inside the folder they are in.
+Run the scripts from inside the folder they are in. The scripts with command line options print them with `--help`.
 
 ## Workflow (faulted model)
 
