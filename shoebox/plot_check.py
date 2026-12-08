@@ -1,16 +1,3 @@
-"""Quality check of dataset.npz: produces four annotated figures (English labels and captions).
-
-Usage:  python plot_check.py [dataset.npz] [SHOEBOX.DATA]
-
-Outputs:
-  fig1_permeability.png   input fields (what the surrogate gets as input)
-  fig2_saturation.png     water saturation maps (a spatial output)
-  fig3_pressure.png       reservoir pressure (a spatial output, summarised)
-  fig4_wells.png          well curves (water cut, rates, bottom-hole pressure)
-
-The base deck (default SHOEBOX.DATA, if found) is read to draw the well targets and
-the injector BHP limit as dashed lines.
-"""
 import re
 import sys
 import os
@@ -24,18 +11,17 @@ f = sys.argv[1] if len(sys.argv) > 1 else "dataset.npz"
 deck = sys.argv[2] if len(sys.argv) > 2 else "SHOEBOX.DATA"
 
 d = np.load(f)
-K = d["K"]                                     # K: (n, nz, ny, nx)
-P = d["P"] if "P" in d.files else None          # P, SW: (n, nt, nz, ny, nx), absent if collected with --no-fields
+K = d["K"]
+P = d["P"] if "P" in d.files else None
 SW = d["SW"] if "SW" in d.files else None
-t = d["time_days"] / 365.25                    # years
+t = d["time_days"] / 365.25
 n, nz, ny, nx = K.shape
-many = n > 8                                   # with many runs: one color, transparent lines, no per-run legend
+many = n > 8
 colors = [plt.cm.tab10(0)] * n if many else plt.cm.tab10(np.arange(n) % 10)
 alpha = 0.4 if many else 1.0
-m_show = min(n, 5)                             # number of map panels to draw
+m_show = min(n, 5)
 print({k: d[k].shape for k in d.files})
 
-# ---- well targets from the base deck (optional) ----
 inj_rate = inj_bhp = prod_rate = prod_bhp = None
 if os.path.exists(deck):
     txt = open(deck).read()
@@ -61,9 +47,8 @@ def tidx(year):
     return int(np.argmin(np.abs(t - year)))
 
 
-# ===================== Figure 1: permeability =====================
 fig, ax = plt.subplots(1, m_show, figsize=(3.4 * m_show, 4.6), squeeze=False, constrained_layout=False)
-lk = np.log10(K).mean(axis=1)                 # layer average of log10 K: (n, ny, nx)
+lk = np.log10(K).mean(axis=1)
 vmin, vmax = lk.min(), lk.max()
 for i in range(m_show):
     im = ax[0, i].imshow(lk[i], origin="lower", cmap="viridis", vmin=vmin, vmax=vmax)
@@ -86,7 +71,6 @@ caption(fig, "Each panel is one random permeability realization. Bright areas ar
         y=0.0)
 fig.savefig("fig1_permeability.png", dpi=120)
 
-# ===================== Figure 2: saturation maps =====================
 if SW is not None:
     years = [t[-1] * 0.5, t[-1]]
     fig, ax = plt.subplots(len(years), m_show, figsize=(3.4 * m_show, 3.4 * len(years) + 1), squeeze=False)
@@ -109,7 +93,6 @@ if SW is not None:
                  "(see water cut in Fig. 4). " f"(First {m_show} of {n} realizations shown.)", y=0.0)
     fig.savefig("fig2_saturation.png", dpi=120)
 
-# ===================== Figure 3: pressure =====================
 fig, ax = plt.subplots(1, 2, figsize=(12, 5.2))
 for i in range(n):
     lab = None if many else f"Realization {i}"
@@ -133,7 +116,6 @@ caption(fig, "Average reservoir pressure for each realization. The two panels sh
 fig.subplots_adjust(bottom=0.2, top=0.88)
 fig.savefig("fig3_pressure.png", dpi=120)
 
-# ===================== Figure 4: wells =====================
 fig, ax = plt.subplots(2, 3, figsize=(15, 8.2))
 panels = [
     (ax[0, 0], "S_WWCT_PROD", "Water cut at producer", "Water cut [fraction]", None),
@@ -156,7 +138,7 @@ for a, key, title, ylab, ref in panels:
     a.set_xlabel("Time [years]")
     a.set_ylabel(ylab)
     a.grid(alpha=0.3)
-    a.margins(y=0.12)                              # headroom so curves sitting on a limit are not glued to the frame
+    a.margins(y=0.12)
 if not many:
     ax[0, 0].legend(fontsize=8)
 else:

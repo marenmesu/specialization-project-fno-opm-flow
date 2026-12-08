@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""
-ensemble.py  |  Genererer, kjorer og samler et ensemble av OPM-kjoringer
-der KUN permeabiliteten varierer (tilfeldig, romlig korrelert felt).
-
-Bruk (i samme mappe som SHOEBOX.DATA):
-
-    python ensemble.py generate --n 20      # lager runs/run_0000 ... med CASE.DATA og PERM.INC
-    python ensemble.py run                  # kjorer flow pa alle kjoringer som ikke er ferdige
-    python ensemble.py collect              # leser resultatene og lager dataset.npz
-    python ensemble.py all --n 20           # alt over etter hverandre
-
-Nyttige valg:
-    --jobs 4         antall flow-kjoringer samtidig
-    --seed 42        grunn-frø (kjoring i far frø = seed + i)
-    --sigma 0.5      standardavvik til ln(k) i hvert felt
-    --corr 3 3 1     korrelasjonslengde i celler (x y z)
-    --kgeo 100       geometrisk middel av permeabilitet [mD]
-
-Krever: numpy, scipy.  For 'collect' ogsa: pip install resdata
-"""
 import argparse
 import csv
 import json
@@ -37,20 +17,14 @@ from scipy.ndimage import gaussian_filter
 CASE = "CASE"
 
 
-# --------------------------------------------------------------------------
-# Hjelpefunksjoner
-# --------------------------------------------------------------------------
 def read_dims(deck_text):
     m = re.search(r"DIMENS\s*\n(?:\s*--[^\n]*\n)*\s*(\d+)\s+(\d+)\s+(\d+)", deck_text)
     if not m:
         raise RuntimeError("Fant ikke DIMENS i basefilen")
-    return tuple(int(v) for v in m.groups())  # nx, ny, nz
+    return tuple(int(v) for v in m.groups())
 
 
 def calibrate_std(shape, sigma_cells, n_cal=200, seed=12345):
-    """Standardavvik til et filtrert hvit-stoy-felt. Brukes til a skalere hvert felt
-    til omtrent enhetsvarians UTEN a standardisere hvert enkelt felt
-    (da beholder vi variasjonen i gjennomsnitt mellom realiseringer)."""
     rng = np.random.default_rng(seed)
     vals = [gaussian_filter(rng.standard_normal(shape), sigma=sigma_cells, mode="wrap").std()
             for _ in range(n_cal)]
@@ -61,12 +35,11 @@ def make_perm_field(shape_zyx, sigma_cells_zyx, seed, kgeo, sigma_lnk, norm):
     rng = np.random.default_rng(seed)
     noise = rng.standard_normal(shape_zyx)
     g = gaussian_filter(noise, sigma=sigma_cells_zyx, mode="wrap") / norm
-    return kgeo * np.exp(sigma_lnk * g)  # mD, form (nz, ny, nx)
+    return kgeo * np.exp(sigma_lnk * g)
 
 
 def write_perm_include(path, kx):
-    """PERMX = PERMY = k, PERMZ = 0.1 * k.  Eclipse: x raskest, deretter y, sa z."""
-    flat = kx.ravel(order="C")  # (nz, ny, nx) C-orden => x raskest
+    flat = kx.ravel(order="C")
 
     def block(name, arr):
         lines = [name]
@@ -83,7 +56,6 @@ def write_perm_include(path, kx):
 
 
 def make_case_deck(base_text):
-    """Bytter ut PERMX/PERMY/PERMZ-blokkene i basefilen med en INCLUDE."""
     pat = r"^{kw}[ \t]*\n[^\n]*?/[ \t]*\n"
     out, n = re.subn(pat.format(kw="PERMX"), "INCLUDE\n  'PERM.INC' /\n", base_text, flags=re.M)
     if n != 1:
@@ -95,15 +67,12 @@ def make_case_deck(base_text):
     return out
 
 
-# --------------------------------------------------------------------------
-# generate
-# --------------------------------------------------------------------------
 def cmd_generate(a):
     base = Path(a.base)
     base_text = base.read_text()
     nx, ny, nz = read_dims(base_text)
     shape = (nz, ny, nx)
-    sig = (a.corr[2], a.corr[1], a.corr[0])  # (z, y, x)
+    sig = (a.corr[2], a.corr[1], a.corr[0])
     norm = calibrate_std(shape, sig)
     case_text = make_case_deck(base_text)
 
@@ -139,9 +108,6 @@ def flow_version():
         return "ukjent"
 
 
-# --------------------------------------------------------------------------
-# run
-# --------------------------------------------------------------------------
 def run_one(args):
     d, threads = args
     d = Path(d)
@@ -161,21 +127,17 @@ def cmd_run(a):
     dirs = sorted(Path(a.runs).glob("run_*"))
     if not dirs:
         sys.exit("Ingen kjoringer funnet. Kjor 'generate' forst.")
-    threads = 1 if a.jobs > 1 else 0  # 0 = la OpenMP velge selv
+    threads = 1 if a.jobs > 1 else 0
     jobs = [(str(d), threads or os.cpu_count()) for d in dirs]
     with ProcessPoolExecutor(max_workers=a.jobs) as ex:
         for name, status in ex.map(run_one, jobs):
             print(f"{name}: {status}")
 
 
-# --------------------------------------------------------------------------
-# collect
-# --------------------------------------------------------------------------
 SUMMARY_KEYS = ["WOPR:PROD", "WWPR:PROD", "WWCT:PROD", "WBHP:PROD", "WBHP:INJ", "WWIR:INJ", "FPR"]
 
 
 def read_tstep_grid(deck_text):
-    """Leser TSTEP fra dekket og gir rapporttidene i dager, inkludert t = 0."""
     m = re.search(r"^TSTEP[ \t]*\n(.*?)/", deck_text, re.S | re.M)
     if not m:
         raise RuntimeError("Fant ikke TSTEP i basefilen")
@@ -195,8 +157,6 @@ def read_run(d, shape, tgrid, with_fields=True):
 
     out = Path(d) / "output"
     smry = Summary(str(out / f"{CASE}.SMSPEC"))
-    # OPM skriver ett summary-punkt per tidssteg (ikke bare per rapportsteg),
-    # og antall delsteg varierer mellom kjoringer. Interpoler til felles tidsgrid.
     time = np.asarray(smry.numpy_vector("TIME"), dtype=float)
     s = {k: np.interp(tgrid, time, np.asarray(smry.numpy_vector(k), dtype=float)).astype(np.float32)
          for k in SUMMARY_KEYS}
@@ -209,7 +169,7 @@ def read_run(d, shape, tgrid, with_fields=True):
         count = getattr(rst, "num_named_kw", None) or getattr(rst, "num_named_kws")
         n = count(kw)
         fields[kw] = np.stack([np.asarray(rst.iget_named_kw(kw, i).numpy_view(), dtype=np.float32)
-                               .reshape(shape) for i in range(n)])  # (T, nz, ny, nx)
+                               .reshape(shape) for i in range(n)])
     return s, fields
 
 
@@ -231,7 +191,6 @@ def cmd_collect(a):
         for k, v in s.items():
             SM.setdefault(k, []).append(v)
         ids.append(int(d.name.split("_")[1]))
-    # alle kjoringer ma ha like mange tidssteg
     checks = list(SM.items()) if a.no_fields else [("PRESSURE", P), ("SWAT", SW), *SM.items()]
     for name, lst in checks:
         lens = {len(x) for x in lst}
@@ -251,9 +210,8 @@ def cmd_collect(a):
           f"summary-grid {len(tgrid)} tidspunkter")
 
 
-# --------------------------------------------------------------------------
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("step", choices=["generate", "run", "collect", "all"])
     p.add_argument("--base", default="SHOEBOX.DATA")
     p.add_argument("--runs", default="runs")
