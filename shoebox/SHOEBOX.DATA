@@ -1,0 +1,181 @@
+-- =====================================================================
+-- SHOEBOX.DATA  |  Enkel olje-vann shoebox-modell for OPM Flow
+-- 1 produsent (PROD) + 1 vanninjektor (INJ), faste parametere
+-- Enheter: METRIC (m, bar, sm3/dag, mD)
+-- Grid: 20 x 20 x 5 = 2000 celler, 50 m x 50 m x 5 m per celle
+-- =====================================================================
+
+RUNSPEC
+------------------------------------------------------------------------
+
+TITLE
+  Shoebox oil-water, 1 producer + 1 water injector
+
+DIMENS
+-- NX  NY  NZ
+   20  20  5 /
+
+OIL
+WATER
+
+METRIC
+
+START
+  1 JAN 2025 /
+
+-- maks bronner, maks forbindelser per bronn, maks grupper, maks bronner per gruppe
+WELLDIMS
+  2  5  1  2 /
+
+-- antall SATNUM-tabeller, PVT-tabeller, maks rader SWOF, maks rader PVT
+TABDIMS
+  1  1  30  20 /
+
+UNIFOUT
+
+------------------------------------------------------------------------
+GRID
+------------------------------------------------------------------------
+
+GRIDFILE
+  0  1 /
+
+INIT
+
+-- Cellestorrelse i meter
+DX
+  2000*50 /
+DY
+  2000*50 /
+DZ
+  2000*5 /
+
+-- Dybde til toppen av overste lag (en verdi per celle i overste lag: 400 stk)
+TOPS
+  400*2000 /
+
+-- Porositet (fraksjon)
+PORO
+  2000*0.25 /
+
+-- Permeabilitet i mD
+PERMX
+  2000*100 /
+PERMY
+  2000*100 /
+PERMZ
+  2000*10 /
+
+------------------------------------------------------------------------
+PROPS
+------------------------------------------------------------------------
+
+-- Relativ permeabilitet (Corey-type, Swc = 0.20, Sor = 0.20)
+-- Sw      krw       krow     Pcow
+SWOF
+  0.20   0.00000   1.00000  0.0
+  0.25   0.00278   0.84028  0.0
+  0.30   0.01111   0.69444  0.0
+  0.35   0.02500   0.56250  0.0
+  0.40   0.04444   0.44444  0.0
+  0.45   0.06944   0.34028  0.0
+  0.50   0.10000   0.25000  0.0
+  0.55   0.13611   0.17361  0.0
+  0.60   0.17778   0.11111  0.0
+  0.65   0.22500   0.06250  0.0
+  0.70   0.27778   0.02778  0.0
+  0.75   0.33611   0.00694  0.0
+  0.80   0.40000   0.00000  0.0
+ 1.00  1.00000  0.00000  0.0 /
+
+-- Overflatetettheter [kg/m3]: olje  vann  gass
+DENSITY
+  850  1000  1.0 /
+
+-- Vann: Pref [bar], Bw, kompressibilitet [1/bar], viskositet [cP], viskosibilitet
+PVTW
+  300  1.01  4.5E-5  0.5  0 /
+
+-- Bergart: Pref [bar], kompressibilitet [1/bar]
+ROCK
+  300  4.5E-5 /
+
+-- Olje (dead oil): Trykk [bar], Bo [rm3/sm3], viskositet [cP]
+-- Bo er oljens formasjonsvolumfaktor, den du senere vil variere
+PVDO
+  100  1.220  1.20
+  200  1.205  1.22
+  300  1.190  1.24
+  400  1.175  1.26 /
+
+------------------------------------------------------------------------
+SOLUTION
+------------------------------------------------------------------------
+
+-- Likevektsinitialisering
+-- Datumdybde [m], trykk ved datum [bar], olje-vann-kontakt [m], Pc ved OWC [bar]
+-- OWC ligger under reservoaret (dypere enn 2025 m), sa alt er olje + Swc
+EQUIL
+  2000  300  2100  0  2000  0 /
+
+RPTRST
+  'BASIC=2' /
+
+------------------------------------------------------------------------
+SUMMARY
+------------------------------------------------------------------------
+
+-- Felt
+FOPR
+FWPR
+FOPT
+FWPT
+FWIR
+FWIT
+FPR
+-- Bronner
+WOPR
+  'PROD' /
+WWPR
+  'PROD' /
+WWCT
+  'PROD' /
+WBHP
+  'PROD' 'INJ' /
+WWIR
+  'INJ' /
+
+------------------------------------------------------------------------
+SCHEDULE
+------------------------------------------------------------------------
+
+RPTRST
+  'BASIC=2' /
+
+-- Bronn, gruppe, I, J, referansedybde (1* = default), foretrukket fase
+WELSPECS
+  'INJ'   'G1'   1   1   1*  'WATER' /
+  'PROD'  'G1'  20  20  1*  'OIL' /
+/
+
+-- Bronn, I, J, K1, K2, status, SATNUM (1*), CF (1*), diameter [m]
+COMPDAT
+  'INJ'   1   1   1  5  'OPEN'  2*  0.2 /
+  'PROD'  20  20  1  5  'OPEN'  2*  0.2 /
+/
+
+-- Produsent: oljerate 800 sm3/dag, BHP-grense 100 bar
+WCONPROD
+  'PROD'  'OPEN'  'ORAT'  800  4*  100 /
+/
+
+-- Injektor: vannrate 1000 sm3/dag, BHP-grense 450 bar
+WCONINJE
+  'INJ'  'WATER'  'OPEN'  'RATE'  1000  1*  450 /
+/
+
+-- 120 rapportsteg pa 30 dager (ca. 10 ar)
+TSTEP
+  120*30 /
+
+END
