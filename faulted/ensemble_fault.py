@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""
-ensemble_fault.py  |  Lager, kjorer og samler et ensemble av OPM-kjoringer for
-fault-casen (COMPART_V3.DATA). Det som varierer mellom kjoringene er:
-
-   1) permeabiliteten: tilfeldig, romlig korrelert felt rundt lagverdiene
-      (500, 80, 700, 150, 400 mD)
-   2) faultens tetthet (MULTFLT): trekkes log-uniformt mellom --mult-min og --mult-max
-
-Bruk (i mappen der COMPART_V3.DATA ligger):
-
-    python ensemble_fault.py generate --n 20     # lager runs_fault/run_0000 ...
-    python ensemble_fault.py run --jobs 4        # kjorer flow, skriver tid per kjoring
-    python ensemble_fault.py collect             # lager dataset_fault.npz
-    python ensemble_fault.py all --n 20 --jobs 4
-
-Nyttige valg:
-    --base COMPART_V3.DATA   basefil
-    --seed 42                grunn-fro (kjoring i far fro = seed + i)
-    --sigma 0.5              standardavvik til ln(k) i hvert felt
-    --corr 3 3 1             korrelasjonslengde i celler (x y z)
-    --mult-min 0.001 --mult-max 0.1
-    --fields                 lagre ogsa trykk og vannmetning (tar mye plass)
-
-Krever: numpy, scipy.  For 'collect' ogsa: pip install resdata
-"""
 import argparse
 import csv
 import json
@@ -41,13 +16,12 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 CASE = "CASE"
-LAYER_K = [500.0, 80.0, 700.0, 150.0, 400.0]   # mD, lag 1..5 (som i basefilen)
+LAYER_K = [500.0, 80.0, 700.0, 150.0, 400.0]
 
-# Cellestorrelser i basefilen (m), brukes som inputkanaler til FNO senere
 _d = np.array([20, 20, 20, 20, 28, 38, 50, 60, 60, 60, 60, 50, 38, 28, 25], dtype=float)
 DX = np.concatenate([_d, _d[::-1]])
 DY = DX.copy()
-FAULT_I = 15            # faulten ligger mellom I=15 og I=16 (1-indeksert)
+FAULT_I = 15
 
 WELLS_PROD = ["PROD1", "PROD2", "PROD3"]
 WELLS_INJ = ["INJ", "INJ2"]
@@ -59,18 +33,14 @@ SUMMARY_KEYS = (
 )
 
 
-# --------------------------------------------------------------------------
-# Hjelpefunksjoner
-# --------------------------------------------------------------------------
 def read_dims(deck_text):
     m = re.search(r"DIMENS\s*\n(?:\s*--[^\n]*\n)*\s*(\d+)\s+(\d+)\s+(\d+)", deck_text)
     if not m:
         raise RuntimeError("Fant ikke DIMENS i basefilen")
-    return tuple(int(v) for v in m.groups())  # nx, ny, nz
+    return tuple(int(v) for v in m.groups())
 
 
 def calibrate_std(shape, sigma_cells, n_cal=200, seed=12345):
-    """Standardavvik til et filtrert hvit-stoy-felt (skalerer til ca. enhetsvarians)."""
     rng = np.random.default_rng(seed)
     vals = [gaussian_filter(rng.standard_normal(shape), sigma=sigma_cells, mode="wrap").std()
             for _ in range(n_cal)]
@@ -81,12 +51,11 @@ def make_perm_field(shape_zyx, sigma_cells_zyx, seed, layer_k, sigma_lnk, norm):
     rng = np.random.default_rng(seed)
     noise = rng.standard_normal(shape_zyx)
     g = gaussian_filter(noise, sigma=sigma_cells_zyx, mode="wrap") / norm
-    base = np.asarray(layer_k, dtype=float)[:, None, None]       # (nz,1,1)
-    return base * np.exp(sigma_lnk * g)                          # mD, (nz, ny, nx)
+    base = np.asarray(layer_k, dtype=float)[:, None, None]
+    return base * np.exp(sigma_lnk * g)
 
 
 def write_perm_include(path, kx):
-    """PERMX = PERMY = k, PERMZ = 0.1 * k.  Eclipse: x raskest, deretter y, sa z."""
     flat = kx.ravel(order="C")
 
     def block(name, arr):
@@ -104,8 +73,6 @@ def write_perm_include(path, kx):
 
 
 def make_case_template(base_text):
-    """Bytter PERMX/PERMY/PERMZ (flere linjer hver) med INCLUDE, og lar MULTFLT-verdien
-    vaere en plassholder @MULT@."""
     pat = r"^{kw}[ \t]*\n.*?/[ \t]*\n"
     out, n = re.subn(pat.format(kw="PERMX"), "INCLUDE\n  'PERM.INC' /\n\n", base_text,
                      count=1, flags=re.M | re.S)
@@ -121,16 +88,13 @@ def make_case_template(base_text):
     return out
 
 
-# --------------------------------------------------------------------------
-# generate
-# --------------------------------------------------------------------------
 def cmd_generate(a):
     base = Path(a.base)
     base_text = base.read_text()
     nx, ny, nz = read_dims(base_text)
     assert (nx, ny, nz) == (30, 30, 5), "Skriptet er skrevet for 30x30x5"
     shape = (nz, ny, nx)
-    sig = (a.corr[2], a.corr[1], a.corr[0])  # (z, y, x)
+    sig = (a.corr[2], a.corr[1], a.corr[0])
     norm = calibrate_std(shape, sig)
     template = make_case_template(base_text)
 
@@ -171,9 +135,6 @@ def flow_version():
         return "ukjent"
 
 
-# --------------------------------------------------------------------------
-# run
-# --------------------------------------------------------------------------
 def run_one(args):
     d, threads = args
     d = Path(d)
@@ -212,11 +173,7 @@ def cmd_run(a):
               f"med {a.jobs} parallelle jobber")
 
 
-# --------------------------------------------------------------------------
-# collect
-# --------------------------------------------------------------------------
 def read_tstep_grid(deck_text):
-    """Leser ALLE TSTEP-blokker (dekket har flere) og gir rapporttidene i dager, med t = 0."""
     text = re.sub(r"--[^\n]*", "", deck_text)
     blocks = re.findall(r"^TSTEP[ \t]*\n(.*?)/", text, re.S | re.M)
     if not blocks:
@@ -243,7 +200,7 @@ def read_run(d, shape, tgrid, with_fields=False):
         try:
             v = np.asarray(smry.numpy_vector(k), dtype=float)
         except Exception:
-            v = np.zeros_like(time_)          # brønn ikke definert enna -> 0
+            v = np.zeros_like(time_)
         s[k] = np.interp(tgrid, time_, v).astype(np.float32)
     fields = {}
     if with_fields:
@@ -302,9 +259,8 @@ def cmd_collect(a):
           f"{len(SM)} kurver, {len(tgrid)} tidspunkter")
 
 
-# --------------------------------------------------------------------------
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("step", choices=["generate", "run", "collect", "all"])
     p.add_argument("--base", default="COMPART_V3.DATA")
     p.add_argument("--runs", default="runs_fault")

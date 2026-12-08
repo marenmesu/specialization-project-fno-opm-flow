@@ -1,22 +1,4 @@
 #!/usr/bin/env python3
-"""
-learning_curve_fno.py  |  How does the test error change with the number of training simulations?
-
-Trains the FNO of train_fno_fault.py on 50, 100, 200, 400 and 800 training runs and compares it with the
-ridge baseline for the same training subsets. The validation set (100 runs) and the test set (100 runs) are the
-same for every training size, and they are the same as in train_fno_fault.py (same seed, same split).
-
-Put this file in the same folder as train_fno_fault.py and dataset_fault1000.npz, then run:
-
-    python learning_curve_fno.py --data dataset_fault1000.npz
-
-Results are written after every training size, so an interrupted run can be resumed by running the same
-command again (sizes that are already done are skipped).
-
-Output:
-    learning_curve.json         test errors for every training size (FNO and ridge)
-    fig_learning_curve.png      error as a function of the number of training runs
-"""
 import argparse
 import json
 import os
@@ -32,11 +14,10 @@ import torch
 
 import train_fno_fault as T
 
-TRIVIAL = ("S_WWIR_INJ", "S_WWIR_INJ2")      # injection rates sit on their target, so the relative error is tiny anyway
+TRIVIAL = ("S_WWIR_INJ", "S_WWIR_INJ2")
 
 
 def summarize(pred, true, keys, t):
-    """Mean relative L2 over curves (all curves and without the two injection rates) and breakthrough errors."""
     m = T.curve_metrics(pred, true, keys)
     rel = {k: m[k]["rel_L2"] for k in keys}
     out = {"rel_L2_all17": float(np.mean(list(rel.values()))),
@@ -72,7 +53,7 @@ def make_figure(res, path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default="dataset_fault1000.npz")
     ap.add_argument("--sizes", type=int, nargs="+", default=[50, 100, 200, 400, 800])
     ap.add_argument("--epochs", type=int, default=300)
@@ -89,7 +70,7 @@ def main():
     a = ap.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    data = T.load_and_prepare(a.data, False, 20, a.seed)       # same split and same normalization as train_fno_fault.py
+    data = T.load_and_prepare(a.data, False, 20, a.seed)
     n, nz, ny, nx = data["shape"]
     keys, t = data["keys"], data["t_years"]
     nk, nt = len(keys), len(t)
@@ -108,7 +89,7 @@ def main():
         t0 = time.time()
         print(f"\n===== n_train = {ntr} =====")
         d = dict(data)
-        d["train"] = full_train[:ntr]                           # nested subsets: 50 is part of 100, and so on
+        d["train"] = full_train[:ntr]
         ridge_pred = T.ridge_baseline(d)
 
         torch.manual_seed(a.seed); np.random.seed(a.seed)

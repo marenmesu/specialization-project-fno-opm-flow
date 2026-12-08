@@ -1,31 +1,3 @@
-"""train_fno_fault.py: FNO surrogate for the FAULT case (COMPART_V3.DATA, 5 wells, 15 years).
-
-Task:   permeability field (5 layers, 30 x 30) + fault transmissibility + grid geometry
-        ->  17 well curves over time (oil rate, water cut, BHP for PROD1-3, BHP and rate for INJ/INJ2, field pressure).
-        i.e. every S_* vector stored in dataset_fault.npz by ensemble_fault.py.
-
-Input channels (11):  5 x standardized log10 K (one per layer, standardized per layer),
-                      x and y (physical position, 0..1), dx and dy (cell sizes, standardized),
-                      log10 of the fault multiplier (constant over the map),
-                      a fault mask (1 in the two cell columns on each side of the fault).
-
-Model:  2D FNO over (y, x), layers as channels.  Fourier layers extract features from the permeability
-        map; a small head turns the feature map into the time series.  Optionally the same network also
-        predicts Sw/P maps (--aux-fields) as an auxiliary task that can help it learn the physics.
-        A ridge-regression baseline on the raw permeability values is trained and reported for comparison.
-
-Install (inside your venv):   pip install torch matplotlib numpy
-Usage:
-    python train_fno_fault.py                                   # defaults: dataset_fault.npz, 300 epochs
-    python train_fno_fault.py --data dataset_fault100.npz --epochs 100
-    python train_fno_fault.py --help
-
-Outputs:
-    fno_fault_model.pt            weights + normalization statistics
-    fno_fault_metrics.json        test errors (FNO and ridge baseline), per curve
-    fig_fault_training.png        loss curves and per-curve test error, FNO vs baseline
-    fig_fault_prediction.png      true vs predicted production profiles for test realizations
-"""
 import argparse
 import json
 import textwrap
@@ -46,18 +18,12 @@ VAR = {"WOPR": ("Oil rate", "Oil rate [sm3/day]"), "WWPR": ("Water rate", "Water
 
 
 def label(key):
-    """S_WOPR_PROD1 -> ('Oil rate PROD1', 'Oil rate [sm3/day]')"""
     parts = key.replace("S_", "").split("_")
     ttl, yl = VAR.get(parts[0], (parts[0], parts[0]))
     return (ttl + " " + " ".join(parts[1:])).strip(), yl
 
 
-# --------------------------------------------------------------------------
-# Model
-# --------------------------------------------------------------------------
 class SpectralConv2d(nn.Module):
-    """Fourier layer: FFT -> multiply the lowest (m1 x m2) modes by learned complex weights -> inverse FFT."""
-
     def __init__(self, cin, cout, m1, m2):
         super().__init__()
         self.cout, self.m1, self.m2 = cout, m1, m2
@@ -67,7 +33,7 @@ class SpectralConv2d(nn.Module):
 
     def forward(self, x):
         B, C, H, W = x.shape
-        xf = torch.fft.rfft2(x)                                  # (B, C, H, W//2+1)
+        xf = torch.fft.rfft2(x)
         out = torch.zeros(B, self.cout, H, W // 2 + 1, dtype=torch.cfloat, device=x.device)
         m1 = min(self.m1, H // 2)
         m2 = min(self.m2, W // 2 + 1)
@@ -79,25 +45,23 @@ class SpectralConv2d(nn.Module):
 
 
 class FNOWells(nn.Module):
-    """FNO trunk + head for time series (and optionally a field head)."""
-
     def __init__(self, cin, n_curve, ny, nx, n_field=0, width=32, modes=8, nlayers=4, pad=4, hidden=256):
         super().__init__()
         self.pad = pad
         self.n_field = n_field
-        self.lift = nn.Conv2d(cin, width, 1)                      # P: lifting
+        self.lift = nn.Conv2d(cin, width, 1)
         self.spec = nn.ModuleList([SpectralConv2d(width, width, modes, modes) for _ in range(nlayers)])
-        self.skip = nn.ModuleList([nn.Conv2d(width, width, 1) for _ in range(nlayers)])   # W: local path
+        self.skip = nn.ModuleList([nn.Conv2d(width, width, 1) for _ in range(nlayers)])
         self.reduce = nn.Conv2d(width, 8, 1)
         self.head = nn.Sequential(nn.Flatten(), nn.Linear(8 * ny * nx, hidden), nn.GELU(),
-                                  nn.Linear(hidden, n_curve))     # feature map -> time series
+                                  nn.Linear(hidden, n_curve))
         if n_field:
             self.proj = nn.Sequential(nn.Conv2d(width, 128, 1), nn.GELU(), nn.Conv2d(128, n_field, 1))
 
     def forward(self, x):
         x = self.lift(x)
         if self.pad:
-            x = F.pad(x, (self.pad,) * 4, mode="replicate")      # reduces wrap-around from the FFT
+            x = F.pad(x, (self.pad,) * 4, mode="replicate")
         for i, (s, w) in enumerate(zip(self.spec, self.skip)):
             x = s(x) + w(x)
             if i < len(self.spec) - 1:
@@ -109,31 +73,28 @@ class FNOWells(nn.Module):
         return curves, fields
 
 
-# --------------------------------------------------------------------------
-# Data (numpy only)
-# --------------------------------------------------------------------------
 def load_and_prepare(path, aux_fields, snap_step, seed):
     d = np.load(path)
-    K = d["K"]                                    # (n, nz, ny, nx)
+    K = d["K"]
     n, nz, ny, nx = K.shape
     if n < 3:
         raise SystemExit(f"Need at least 3 runs to split into train/val/test, found {n}. "
                          "Generate more runs with ensemble.py first.")
     keys = sorted(k for k in d.files if k.startswith("S_"))
-    C = np.stack([d[k] for k in keys], axis=1).astype(np.float32)       # (n, nkeys, nt)
+    C = np.stack([d[k] for k in keys], axis=1).astype(np.float32)
     t_years = d["time_days"] / 365.25
 
     logk = np.log10(K).astype(np.float32)
     mult = d["mult"].astype(np.float32)
     dx, dy = d["dx"].astype(np.float32), d["dy"].astype(np.float32)
-    fault_i = int(d["fault_i"])                                         # fault between cell fault_i and fault_i+1 (1-based)
-    xc = (np.cumsum(dx) - dx / 2) / dx.sum()                            # physical cell centres, scaled to 0..1
+    fault_i = int(d["fault_i"])
+    xc = (np.cumsum(dx) - dx / 2) / dx.sum()
     yc = (np.cumsum(dy) - dy / 2) / dy.sum()
-    gx, gy = np.meshgrid(xc, yc, indexing="xy")                         # (ny, nx)
+    gx, gy = np.meshgrid(xc, yc, indexing="xy")
     ddx = np.broadcast_to(dx[None, :], (ny, nx)); ddy = np.broadcast_to(dy[:, None], (ny, nx))
     ddx = (ddx - ddx.mean()) / ddx.std(); ddy = (ddy - ddy.mean()) / ddy.std()
     fmask = np.zeros((ny, nx), dtype=np.float32); fmask[:, fault_i - 2:fault_i + 2] = 1.0
-    geo = np.stack([gx, gy, ddx, ddy, fmask]).astype(np.float32)        # (5, ny, nx)
+    geo = np.stack([gx, gy, ddx, ddy, fmask]).astype(np.float32)
     lm = np.log10(mult)
 
     rng = np.random.default_rng(seed)
@@ -142,22 +103,20 @@ def load_and_prepare(path, aux_fields, snap_step, seed):
     n_val = max(1, int(round(0.1 * n)))
     test, val, train = perm[:n_test], perm[n_test:n_test + n_val], perm[n_test + n_val:]
 
-    x_mean = logk[train].mean(axis=(0, 2, 3), keepdims=True)           # per layer: layers have different mean K
+    x_mean = logk[train].mean(axis=(0, 2, 3), keepdims=True)
     x_std = logk[train].std(axis=(0, 2, 3), keepdims=True) + 1e-8
     m_mean, m_std = float(lm[train].mean()), float(lm[train].std() + 1e-8)
     mch = np.broadcast_to(((lm - m_mean) / m_std)[:, None, None, None], (n, 1, ny, nx))
     geo_b = np.broadcast_to(geo[None], (n,) + geo.shape)
     X = np.concatenate([(logk - x_mean) / x_std, geo_b[:, :2], geo_b[:, 2:4], mch, geo_b[:, 4:5]],
-                       axis=1).astype(np.float32)                         # 5 + 2 + 2 + 1 + 1 = 11 channels
+                       axis=1).astype(np.float32)
 
-    c_mean = C[train].mean(axis=(0, 2))                                   # per curve (nkeys,)
+    c_mean = C[train].mean(axis=(0, 2))
     c_std = np.maximum(C[train].std(axis=(0, 2)), 1e-6)
     Cn = (C - c_mean[None, :, None]) / c_std[None, :, None]
 
-    c_min, c_max = C[train].min(axis=(0, 2)), C[train].max(axis=(0, 2))     # physical range seen in training
-    # (curve, time) pairs that are exactly zero in EVERY training run, e.g. a well that has not opened yet.
-    # Predictions there are forced to zero (the schedule is known, so the surrogate should not guess).
-    zero_mask = np.abs(C[train]).max(axis=0) == 0                           # (nkeys, nt)
+    c_min, c_max = C[train].min(axis=(0, 2)), C[train].max(axis=(0, 2))
+    zero_mask = np.abs(C[train]).max(axis=0) == 0
     out = dict(X=X, C=C, Cn=Cn.reshape(n, -1), c_mean=c_mean, c_std=c_std, c_min=c_min, c_max=c_max, zero_mask=zero_mask,
                keys=keys, t_years=t_years,
                train=train, val=val, test=test, logk=logk, shape=(n, nz, ny, nx),
@@ -179,12 +138,10 @@ def load_and_prepare(path, aux_fields, snap_step, seed):
 
 
 def pooled_rel_l2(pred, true):
-    """norm(pred - true) / norm(true), pooled over all test samples and times (robust to all-zero samples)."""
     return float(np.sqrt(((pred - true) ** 2).sum()) / (np.sqrt((true ** 2).sum()) + 1e-12))
 
 
 def curve_metrics(pred, true, keys):
-    """pred, true: (n_test, nkeys, nt) in physical units."""
     m = {}
     for j, k in enumerate(keys):
         m[k] = {"rel_L2": pooled_rel_l2(pred[:, j], true[:, j]),
@@ -193,8 +150,6 @@ def curve_metrics(pred, true, keys):
 
 
 def breakthrough_times(wcut, t, thr=0.05):
-    """Time [years] when the water cut first exceeds thr (linear interpolation). wcut: (n, nt).
-    Runs that never reach thr get the end time (censored)."""
     out = []
     for w in wcut:
         idx = np.where(w > thr)[0]
@@ -212,16 +167,14 @@ def breakthrough_times(wcut, t, thr=0.05):
 def denorm_curves(flat, data, nk):
     arr = np.asarray(flat).reshape(len(flat), nk, -1)
     arr = arr * data["c_std"][None, :, None] + data["c_mean"][None, :, None]
-    # keep predictions inside the range seen in training (e.g. no negative water cut, BHP within well limits)
     arr = np.clip(arr, data["c_min"][None, :, None], data["c_max"][None, :, None])
     return np.where(data["zero_mask"][None], 0.0, arr)
 
 
 def ridge_baseline(data):
-    """Ridge regression from the flattened (standardized) log-permeability to the standardized curves."""
     n, nz = data["shape"][0], data["shape"][1]
     Xk = data["X"][:, :nz].reshape(n, -1).astype(np.float64)
-    mcol = 10.0 * ((data["lm"] - data["m_mean"]) / data["m_std"])[:, None]   # fault multiplier as one extra feature
+    mcol = 10.0 * ((data["lm"] - data["m_mean"]) / data["m_std"])[:, None]
     Xf = np.concatenate([Xk, mcol], axis=1)
     Yf = data["Cn"].astype(np.float64)
     tr, va, te = data["train"], data["val"], data["test"]
@@ -229,7 +182,7 @@ def ridge_baseline(data):
     ym = Yf[tr].mean(axis=0)
     best, best_pred = 1e30, None
     for alpha in 10.0 ** np.arange(-2, 6):
-        A = Xc[tr] @ Xc[tr].T + alpha * np.eye(len(tr))                   # dual form: n x n system
+        A = Xc[tr] @ Xc[tr].T + alpha * np.eye(len(tr))
         W = Xc[tr].T @ np.linalg.solve(A, Yf[tr] - ym)
         err = np.mean((Xc[va] @ W + ym - Yf[va]) ** 2)
         if err < best:
@@ -242,9 +195,6 @@ def split_channels(arr, nsnap, nz):
     return arr.reshape(n, 2, nsnap, nz, ny, nx)
 
 
-# --------------------------------------------------------------------------
-# Training
-# --------------------------------------------------------------------------
 def train(model, data, args, device):
     X = torch.tensor(data["X"]); Cn = torch.tensor(data["Cn"])
     Yn = torch.tensor(data["Yn"]) if data["aux"] else None
@@ -271,7 +221,7 @@ def train(model, data, args, device):
         model.eval()
         with torch.no_grad():
             vc, _ = model(X[va].to(device))
-            vloss = F.mse_loss(vc, Cn[va].to(device)).item()           # selection on the curves only
+            vloss = F.mse_loss(vc, Cn[va].to(device)).item()
         hist.append((tot / len(tr), vloss))
         if vloss < best:
             best, since_best = vloss, 0
@@ -299,9 +249,6 @@ def predict(model, data, idx, device):
     return c, f
 
 
-# --------------------------------------------------------------------------
-# Figures
-# --------------------------------------------------------------------------
 def caption(fig, text, y=0.0):
     fig.text(0.01, y, textwrap.fill(text, 150), ha="left", va="bottom", fontsize=9, style="italic")
 
@@ -313,7 +260,6 @@ def make_figures(data, hist, pred, metrics_fno, metrics_base):
     t = data["t_years"]
     nk = len(keys)
 
-    # ---- training figure ----
     fig, ax = plt.subplots(1, 2, figsize=(15, 5.5))
     ep = np.arange(1, len(hist) + 1)
     ax[0].semilogy(ep, hist[:, 0], label="Training")
@@ -336,7 +282,6 @@ def make_figures(data, hist, pred, metrics_fno, metrics_base):
     fig.subplots_adjust(bottom=0.22, top=0.84)
     fig.savefig("fig_fault_training.png", dpi=120)
 
-    # ---- production profile figure ----
     ncol = 4
     nrow = int(np.ceil(nk / ncol))
     height = 3.6 * nrow + 1.4
@@ -392,9 +337,8 @@ def make_field_figure(data, pred_fields):
     fig.savefig("fig_fields_prediction.png", dpi=120)
 
 
-# --------------------------------------------------------------------------
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default="dataset_fault.npz")
     ap.add_argument("--epochs", type=int, default=300)
     ap.add_argument("--batch", type=int, default=16)

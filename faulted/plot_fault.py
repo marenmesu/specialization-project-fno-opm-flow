@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""
-plot_fault.py  |  Check plots for the fault ensemble.
-
-    python plot_fault.py                      # reads dataset_fault.npz, writes fig_fault_*.png
-    python plot_fault.py --data dataset_fault1000.npz --nshow 8
-"""
 import argparse
 import numpy as np
 import matplotlib
@@ -31,11 +25,10 @@ def ax_plot(ax, key, title, unit):
     ax.set_title(title, fontsize=10)
     ax.set_ylabel(unit)
     ax.grid(alpha=0.3)
-    ax.axvline(3, color="grey", ls=":", lw=1)      # INJ2 + PROD2 open
-    ax.axvline(8, color="grey", ls=":", lw=1)      # PROD3 opens
+    ax.axvline(3, color="grey", ls=":", lw=1)
+    ax.axvline(8, color="grey", ls=":", lw=1)
 
 
-# 1) producers
 NAMES = {"WOPR": ("Oil rate", "Oil rate [sm3/day]"), "WWCT": ("Water cut", "Water cut [fraction]"),
          "WBHP": ("Bottom-hole pressure", "BHP [bar]")}
 fig, axs = plt.subplots(3, 3, figsize=(14, 9), sharex=True)
@@ -49,7 +42,6 @@ fig.suptitle("Producers (dotted lines: new wells open at year 3 and year 8)")
 fig.tight_layout()
 fig.savefig("fig_fault_prod.png", dpi=130)
 
-# 2) injectors and field
 fig, axs = plt.subplots(2, 3, figsize=(14, 6), sharex=True)
 ax_plot(axs[0, 0], "WWIR_INJ", "Injection rate INJ", "Rate [sm3/day]")
 ax_plot(axs[0, 1], "WWIR_INJ2", "Injection rate INJ2", "Rate [sm3/day]")
@@ -66,7 +58,6 @@ for ax in axs[-1]:
 fig.tight_layout()
 fig.savefig("fig_fault_inj.png", dpi=130)
 
-# 3) permeability per layer for the shown runs, with the fault as a red line
 nz = D["K"].shape[1]
 fig, axs = plt.subplots(len(show), nz, figsize=(2.6 * nz, 2.4 * len(show)), squeeze=False)
 fi = int(D["fault_i"]) - 0.5
@@ -83,7 +74,6 @@ fig.suptitle("log10 permeability (mD) per layer; red line = fault")
 fig.tight_layout(rect=[0, 0, 1, 0.97])
 fig.savefig("fig_fault_K.png", dpi=130)
 
-# 4) summary: cumulative oil per producer and final water cut
 dt = np.diff(D["time_days"], prepend=0.0)
 print("\nrun   mult      oil PROD1 / PROD2 / PROD3 (1e3 sm3)   final water cut PROD1")
 for i in show:
