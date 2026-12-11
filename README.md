@@ -12,6 +12,7 @@ The project trains a Fourier Neural Operator (FNO) as a surrogate for the reserv
   - `train_fno.py`: trains the FNO and the ridge baseline.
   - `plot_check.py`: quality check plots of the ensemble.
   - `plot_representative.py`: the same script as in `faulted/`. Use `--module train_fno --model fno_model.pt --prefix shoebox`.
+  - `results/`: the error of the test runs and the figures of the best, the median and the worst test run.
 - `faulted/`: the faulted model with five wells and 15 years of simulation.
   - `COMPART_V3.DATA`: OPM Flow input deck.
   - `ensemble_fault.py`: generates, runs and collects an ensemble where the permeability field and the fault multiplier vary.
@@ -21,7 +22,7 @@ The project trains a Fourier Neural Operator (FNO) as a surrogate for the reserv
   - `learning_curve_fno.py`: test error for 50, 100, 200, 400 and 800 training runs.
   - `learning_curve_seeds.py`: repeats the training size experiment with other seeds and gives the mean and the standard deviation.
   - `plot_representative.py`: the error of every test run, and plots of the best, the median and the worst test run.
-  - `results/`: figures of the ensemble and the learning curve, the ridge results (`ridge_metrics.json`), the learning curve with three seeds, and the error of the test runs.
+  - `results/`: figures of the ensemble and the learning curve, the ridge results (`ridge_metrics.json`), the learning curve with three seeds, the error of the test runs, and the figures of the best, the median and the worst test run.
 
 Run the scripts from inside the folder they are in. The scripts with command line options print them with `--help`.
 
