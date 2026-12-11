@@ -24,6 +24,7 @@ def label(key):
 
 
 class SpectralConv2d(nn.Module):
+
     def __init__(self, cin, cout, m1, m2):
         super().__init__()
         self.cout, self.m1, self.m2 = cout, m1, m2
@@ -45,6 +46,7 @@ class SpectralConv2d(nn.Module):
 
 
 class FNOWells(nn.Module):
+
     def __init__(self, cin, n_curve, ny, nx, n_field=0, width=32, modes=8, nlayers=4, pad=4, hidden=256):
         super().__init__()
         self.pad = pad
@@ -116,8 +118,7 @@ def load_and_prepare(path, aux_fields, snap_step, seed):
     Cn = (C - c_mean[None, :, None]) / c_std[None, :, None]
 
     c_min, c_max = C[train].min(axis=(0, 2)), C[train].max(axis=(0, 2))
-    zero_mask = np.abs(C[train]).max(axis=0) == 0
-    out = dict(X=X, C=C, Cn=Cn.reshape(n, -1), c_mean=c_mean, c_std=c_std, c_min=c_min, c_max=c_max, zero_mask=zero_mask,
+    out = dict(X=X, C=C, Cn=Cn.reshape(n, -1), c_mean=c_mean, c_std=c_std, c_min=c_min, c_max=c_max,
                keys=keys, t_years=t_years,
                train=train, val=val, test=test, logk=logk, shape=(n, nz, ny, nx),
                x_mean=x_mean, x_std=x_std, m_mean=m_mean, m_std=m_std,
@@ -167,8 +168,8 @@ def breakthrough_times(wcut, t, thr=0.05):
 def denorm_curves(flat, data, nk):
     arr = np.asarray(flat).reshape(len(flat), nk, -1)
     arr = arr * data["c_std"][None, :, None] + data["c_mean"][None, :, None]
-    arr = np.clip(arr, data["c_min"][None, :, None], data["c_max"][None, :, None])
-    return np.where(data["zero_mask"][None], 0.0, arr)
+
+    return np.clip(arr, data["c_min"][None, :, None], data["c_max"][None, :, None])
 
 
 def ridge_baseline(data):
@@ -260,6 +261,7 @@ def make_figures(data, hist, pred, metrics_fno, metrics_base):
     t = data["t_years"]
     nk = len(keys)
 
+
     fig, ax = plt.subplots(1, 2, figsize=(15, 5.5))
     ep = np.arange(1, len(hist) + 1)
     ax[0].semilogy(ep, hist[:, 0], label="Training")
@@ -281,6 +283,7 @@ def make_figures(data, hist, pred, metrics_fno, metrics_base):
                  "(e.g. a rate sitting on its target) get a small relative error trivially.", y=0.0)
     fig.subplots_adjust(bottom=0.22, top=0.84)
     fig.savefig("fig_fault_training.png", dpi=120)
+
 
     ncol = 4
     nrow = int(np.ceil(nk / ncol))
@@ -371,7 +374,6 @@ def main():
     n_field = data["Yn"].shape[1] if a.aux_fields else 0
     model = FNOWells(data["X"].shape[1], nk * nt, ny, nx, n_field, a.width, a.modes, a.layers, a.pad).to(device)
     print(f"input channels: {data['X'].shape[1]}")
-    print(f"forced-zero points (wells not yet open etc.): {int(data['zero_mask'].sum())} of {data['zero_mask'].size}")
     print(f"parameters: {sum(p.numel() for p in model.parameters()):,}")
 
     base = ridge_baseline(data)
