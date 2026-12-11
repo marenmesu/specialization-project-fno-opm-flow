@@ -1,0 +1,6 @@
+Test runs: 150
+Error of one run: best 0.015, 10th percentile 0.019, 25th 0.023, median 0.029, 75th 0.037, 90th 0.043, worst 0.383, mean 0.033
+Chosen runs (position in the test set / run number in the data set / error):
+  best     81 /  478 / 0.015
+  median  149 /  729 / 0.029
+  worst    49 /  618 / 0.383
