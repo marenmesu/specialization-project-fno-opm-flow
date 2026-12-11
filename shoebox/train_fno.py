@@ -24,6 +24,7 @@ LABELS = {
 
 
 class SpectralConv2d(nn.Module):
+
     def __init__(self, cin, cout, m1, m2):
         super().__init__()
         self.cout, self.m1, self.m2 = cout, m1, m2
@@ -45,6 +46,7 @@ class SpectralConv2d(nn.Module):
 
 
 class FNOWells(nn.Module):
+
     def __init__(self, cin, n_curve, ny, nx, n_field=0, width=32, modes=8, nlayers=4, pad=4, hidden=256):
         super().__init__()
         self.pad = pad
@@ -101,9 +103,7 @@ def load_and_prepare(path, aux_fields, snap_step, seed):
     c_std = np.maximum(C[train].std(axis=(0, 2)), 1e-6)
     Cn = (C - c_mean[None, :, None]) / c_std[None, :, None]
 
-    c_min, c_max = C[train].min(axis=(0, 2)), C[train].max(axis=(0, 2))
-    out = dict(X=X, C=C, Cn=Cn.reshape(n, -1), c_mean=c_mean, c_std=c_std, c_min=c_min, c_max=c_max,
-               keys=keys, t_years=t_years,
+    out = dict(X=X, C=C, Cn=Cn.reshape(n, -1), c_mean=c_mean, c_std=c_std, keys=keys, t_years=t_years,
                train=train, val=val, test=test, logk=logk, shape=(n, nz, ny, nx),
                x_mean=float(x_mean), x_std=float(x_std), aux=aux_fields)
 
@@ -150,8 +150,7 @@ def breakthrough_times(wcut, t, thr=0.05):
 
 def denorm_curves(flat, data, nk):
     arr = np.asarray(flat).reshape(len(flat), nk, -1)
-    arr = arr * data["c_std"][None, :, None] + data["c_mean"][None, :, None]
-    return np.clip(arr, data["c_min"][None, :, None], data["c_max"][None, :, None])
+    return arr * data["c_std"][None, :, None] + data["c_mean"][None, :, None]
 
 
 def ridge_baseline(data):
@@ -180,9 +179,9 @@ def train(model, data, args, device):
     X = torch.tensor(data["X"]); Cn = torch.tensor(data["Cn"])
     Yn = torch.tensor(data["Yn"]) if data["aux"] else None
     tr, va = data["train"], data["val"]
-    opt = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    opt = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=1e-5)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
-    best, best_state, hist, since_best = 1e30, None, [], 0
+    best, best_state, hist = 1e30, None, []
     t0 = time.time()
     for ep in range(1, args.epochs + 1):
         model.train()
@@ -205,16 +204,11 @@ def train(model, data, args, device):
             vloss = F.mse_loss(vc, Cn[va].to(device)).item()
         hist.append((tot / len(tr), vloss))
         if vloss < best:
-            best, since_best = vloss, 0
+            best = vloss
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-        else:
-            since_best += 1
         if ep == 1 or ep % max(1, args.epochs // 20) == 0:
             print(f"epoch {ep:4d}/{args.epochs}  train {hist[-1][0]:.4e}  val(curves) {vloss:.4e}  "
-                  f"best val {best:.4e}  ({time.time() - t0:.0f} s)")
-        if args.patience and since_best >= args.patience:
-            print(f"Early stopping at epoch {ep}: no validation improvement for {args.patience} epochs.")
-            break
+                  f"({time.time() - t0:.0f} s)")
     model.load_state_dict(best_state)
     return np.array(hist)
 
@@ -241,6 +235,7 @@ def make_figures(data, hist, pred, metrics_fno, metrics_base):
     t = data["t_years"]
     nk = len(keys)
 
+
     fig, ax = plt.subplots(1, 2, figsize=(13, 5))
     ep = np.arange(1, len(hist) + 1)
     ax[0].semilogy(ep, hist[:, 0], label="Training")
@@ -262,6 +257,7 @@ def make_figures(data, hist, pred, metrics_fno, metrics_base):
                  "(e.g. a rate sitting on its target) get a small relative error trivially.", y=0.0)
     fig.subplots_adjust(bottom=0.22, top=0.84)
     fig.savefig("fig_wells_training.png", dpi=120)
+
 
     ncol = 3
     nrow = int(np.ceil(nk / ncol))
@@ -324,8 +320,6 @@ def main():
     ap.add_argument("--epochs", type=int, default=300)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--weight-decay", type=float, default=1e-4, help="L2 regularization")
-    ap.add_argument("--patience", type=int, default=40, help="stop if validation does not improve for N epochs (0 = off)")
     ap.add_argument("--width", type=int, default=32, help="channels in the Fourier layers")
     ap.add_argument("--modes", type=int, default=8, help="Fourier modes kept per direction (k_max)")
     ap.add_argument("--layers", type=int, default=4, help="number of Fourier layers")
