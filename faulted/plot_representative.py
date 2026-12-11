@@ -28,41 +28,48 @@ def pick_runs(err):
     return {"best": int(order[0]), "median": int(order[len(order) // 2]), "worst": int(order[-1])}
 
 
-def make_group_figure(path, title_prefix, keys, t, true, pred, picks, test_ids, label_fn, group_keys, ncol=3):
+def make_group_figure(path, title_prefix, keys, t, true, pred, picks, test_ids, label_fn, group_keys, ncol=2):
     sel = [j for j, k in enumerate(keys) if k.startswith(group_keys)]
     if not sel:
         return False
+    ncol = min(ncol, len(sel))
     nrow = int(np.ceil(len(sel) / ncol))
-    fig, ax = plt.subplots(nrow, ncol, figsize=(5 * ncol, 3.4 * nrow + 0.6), squeeze=False)
     colors = {"best": "tab:green", "median": "tab:blue", "worst": "tab:red"}
-    for n, j in enumerate(sel):
-        a = ax[n // ncol, n % ncol]
+    with plt.rc_context({"font.size": 12, "axes.titlesize": 12, "axes.labelsize": 12,
+                         "xtick.labelsize": 11, "ytick.labelsize": 11, "legend.fontsize": 11}):
+        fig, ax = plt.subplots(nrow, ncol, figsize=(3.7 * ncol, 2.9 * nrow + 0.9), squeeze=False)
+        for n, j in enumerate(sel):
+            a = ax[n // ncol, n % ncol]
+            for name, r in picks.items():
+                a.plot(t, true[r, j], color=colors[name], lw=2.0)
+                a.plot(t, pred[r, j], color=colors[name], ls="--", lw=1.8)
+            ttl, ylab = label_fn(keys[j])
+            a.set_title(ttl); a.set_xlabel("Time [years]"); a.set_ylabel(ylab); a.grid(alpha=0.3)
+        for n in range(len(sel), nrow * ncol):
+            ax[n // ncol, n % ncol].set_visible(False)
+        handles = []
         for name, r in picks.items():
-            lab_t = f"{name} (run {test_ids[r]}), OPM Flow" if n == 0 else None
-            lab_p = f"{name}, FNO" if n == 0 else None
-            a.plot(t, true[r, j], color=colors[name], lw=1.8, label=lab_t)
-            a.plot(t, pred[r, j], color=colors[name], ls="--", lw=1.6, label=lab_p)
-        ttl, ylab = label_fn(keys[j])
-        a.set_title(ttl, fontsize=10); a.set_xlabel("Time [years]"); a.set_ylabel(ylab); a.grid(alpha=0.3)
-    ax[0, 0].legend(fontsize=7)
-    for n in range(len(sel), nrow * ncol):
-        ax[n // ncol, n % ncol].set_visible(False)
-    fig.suptitle(title_prefix, fontsize=12)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+            handles.append(plt.Line2D([], [], color=colors[name], lw=2.0, label=f"{name} (run {test_ids[r]})"))
+        handles.append(plt.Line2D([], [], color="k", lw=2.0, label="OPM Flow"))
+        handles.append(plt.Line2D([], [], color="k", lw=1.8, ls="--", label="FNO"))
+        fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False)
+        fig.tight_layout(rect=(0, 0.1 if nrow > 1 else 0.2, 1, 1))
+        fig.savefig(path, dpi=200)
+        plt.close(fig)
     return True
 
 
 def make_hist(path, err, picks):
-    fig, ax = plt.subplots(figsize=(6.5, 4))
-    ax.hist(err, bins=20, color="0.7", edgecolor="k")
-    for name, c in (("best", "tab:green"), ("median", "tab:blue"), ("worst", "tab:red")):
-        ax.axvline(err[picks[name]], color=c, lw=2, label=name)
-    ax.set_xlabel("Error of one test run"); ax.set_ylabel("Number of test runs"); ax.grid(alpha=0.3); ax.legend()
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+    with plt.rc_context({"font.size": 13, "axes.labelsize": 13, "xtick.labelsize": 12,
+                         "ytick.labelsize": 12, "legend.fontsize": 12}):
+        fig, ax = plt.subplots(figsize=(6.5, 4))
+        ax.hist(err, bins=20, color="0.7", edgecolor="k")
+        for name, c in (("best", "tab:green"), ("median", "tab:blue"), ("worst", "tab:red")):
+            ax.axvline(err[picks[name]], color=c, lw=2, label=name)
+        ax.set_xlabel("Error of one test run"); ax.set_ylabel("Number of test runs"); ax.grid(alpha=0.3); ax.legend()
+        fig.tight_layout()
+        fig.savefig(path, dpi=200)
+        plt.close(fig)
 
 
 def main():
@@ -114,7 +121,7 @@ def main():
 
     make_hist(f"fig_{a.prefix}_error_distribution.png", err, picks)
     for gname, gkeys in GROUPS.items():
-        ok = make_group_figure(f"fig_{a.prefix}_bmw_{gname}.png", f"Best, median and worst test run ({gname.replace('_', ' ')})",
+        ok = make_group_figure(f"fig_{a.prefix}_bmw_{gname}.png", "",
                                keys, t, true, pred, picks, test, (getattr(T, "label", None) or (lambda k: T.LABELS.get(k, (k, k)))), gkeys)
         if ok:
             print(f"Saved fig_{a.prefix}_bmw_{gname}.png")
